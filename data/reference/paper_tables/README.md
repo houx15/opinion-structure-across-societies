@@ -47,6 +47,15 @@ the first data collection, before the LLM labelling pipeline.
   accuracies reproduce `relevance_accuracy`. The logs report no ROC AUC
   of the predicted probability (that needs `cleaning.bert.evaluate` on the
   checkpoints, GPU); `relevance_auc` is that of the predicted labels.
+* `bert_performance_twitter.csv`: 2026-12-14, `relevance_precision`,
+  `relevance_recall` added (relevant class, mean of the five runs).
+  vac, soc, dpp, minwage, swe, ubi: `precision_mean`, `recall_mean` of
+  outputs/reports/20261008_bert_reevaluation/summary.csv (task binary).
+  gun, abo, clc, sxo: mean rows of bert-results-0304.xlsx, Sheet3, the same
+  runs whose mean AUC is `relevance_roc_auc` below (climate: the setting with
+  undersampling and three-fold augmentation, AUC 0.95296). The workbook's mean
+  accuracies (0.838, 0.936, 0.935, 0.933) differ from `relevance_accuracy`;
+  the accuracy column is left as published.
 
 ## ROC AUC of the Twitter relevance classifiers (added 2026-10-09)
 
