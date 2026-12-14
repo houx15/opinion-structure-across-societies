@@ -5,6 +5,8 @@
 #SBATCH -J oss-weibo-cov
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=16
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=2401111059@stu.pku.edu.cn
 
 # Review checks (outputs/writing/SPEC_review_checks_20261213.md), Weibo, PKU server.
 # Task 0: PR / eRank under the corrected (SI S2.3) and the old covariance formula, covariance and
