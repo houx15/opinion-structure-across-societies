@@ -6,7 +6,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=16
 #SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=2401111059@stu.pku.edu.cn
+#SBATCH --mail-user=houyx15@gmail.com
 
 # Review checks (outputs/writing/SPEC_review_checks_20261213.md), Weibo, PKU server. Runs in turn:
 #   1. Task 3  unique accounts                      (score files; minutes)
