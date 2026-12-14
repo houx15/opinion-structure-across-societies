@@ -116,7 +116,7 @@ def _year(path: str) -> Optional[str]:
 
 
 def twitter_posts(topic: str, keep_ids: np.ndarray) -> Iterator[pd.DataFrame]:
-    """Relevant posts of one topic (relevance == 1), accounts in ``keep_ids``: user, opinion."""
+    """Relevant posts of one topic (relevance == 1), accounts in ``keep_ids``: user, opinion, year (of the file's date)."""
     from cleaning.settings import TWITTER_DIR, folder_map
 
     if topic in FIRST_WAVE_FOLDERS:
@@ -131,11 +131,12 @@ def twitter_posts(topic: str, keep_ids: np.ndarray) -> Iterator[pd.DataFrame]:
         d = d[d["relevance"] == 1]
         user = d["author_id"].astype("int64").to_numpy()
         keep = np.isin(user, keep_ids, assume_unique=False)
-        yield pd.DataFrame({"user": user[keep], "opinion": d["opinion"].to_numpy(float)[keep]})
+        yield pd.DataFrame({"user": user[keep], "opinion": d["opinion"].to_numpy(float)[keep],
+                            "year": np.int16(_year(f))})
 
 
 def weibo_posts(topic: str) -> Iterator[pd.DataFrame]:
-    """Posts of one topic with a predicted stance (as opinion_aggregation.convert_data_to_opinions): user, opinion."""
+    """Posts of one topic with a predicted stance (as opinion_aggregation.convert_data_to_opinions): user, opinion, year."""
     import pyarrow.parquet as pq
     from cleaning.settings import WEIBO_TOPIC_KEYWORD_DIR
 
@@ -149,7 +150,8 @@ def weibo_posts(topic: str) -> Iterator[pd.DataFrame]:
         d = pd.read_parquet(f, engine="fastparquet", columns=["user_id", "opinion"]).dropna(subset=["opinion"])
         user = pd.to_numeric(d["user_id"], errors="coerce")
         ok = user.notna().to_numpy()
-        yield pd.DataFrame({"user": user[ok].astype("int64").to_numpy(), "opinion": d["opinion"].to_numpy(float)[ok]})
+        yield pd.DataFrame({"user": user[ok].astype("int64").to_numpy(), "opinion": d["opinion"].to_numpy(float)[ok],
+                            "year": np.int16(_year(f))})
 
 
 def topic_posts(platform: str, topic: str, keep_ids: Optional[set] = None) -> pd.DataFrame:
