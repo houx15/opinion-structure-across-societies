@@ -1,9 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=oss_weibo_checks
+#SBATCH -o job.%j.oss-weibo-checks.out
+#SBATCH --partition=C064M0256G
+#SBATCH --qos=low
+#SBATCH -J oss-weibo-checks
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=4
-#SBATCH --time=48:00:00
+#SBATCH --ntasks-per-node=16
 
 # Review checks (outputs/writing/SPEC_review_checks_20261213.md), Weibo, PKU server. Runs in turn:
 #   1. Task 3  unique accounts                      (score files; minutes)
@@ -26,12 +27,10 @@
 #   <date>_descriptive_stats_weibo_bert/bert_evaluation{,_summary}.csv (if the logs parse)
 #   20261213_platform_reliability/weibo_reliability.csv   (check verify_share_matched = 1.000)
 
-source ~/miniconda3/etc/profile.d/conda.sh
+source ~/.bashrc
 conda activate opinion
 
-# Repo checkout (edit if yours is elsewhere), on branch review-checks-20261213.
-REPO_DIR=${REPO_DIR:-/lustre/home/2401111059/opinion-structure-across-societies}
-cd "$REPO_DIR"
+# Submit from the repository root (wm2 checkout, branch review-checks-20261213); the job runs there.
 
 set -uo pipefail
 export MPLBACKEND=Agg

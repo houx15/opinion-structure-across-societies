@@ -1,9 +1,10 @@
 #!/bin/bash
-#SBATCH --job-name=oss_weibo_cov
+#SBATCH -o job.%j.oss-weibo-cov.out
+#SBATCH --partition=C064M0256G
+#SBATCH --qos=low
+#SBATCH -J oss-weibo-cov
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=4
-#SBATCH --time=120:00:00
+#SBATCH --ntasks-per-node=16
 
 # Review checks (outputs/writing/SPEC_review_checks_20261213.md), Weibo, PKU server.
 # Task 0: PR / eRank under the corrected (SI S2.3) and the old covariance formula, covariance and
@@ -16,15 +17,13 @@
 #   sbatch robustness/slurm/pku_weibo_covariance.slurm               # both sources in turn
 #   sbatch robustness/slurm/pku_weibo_covariance.slurm weibo_8       # one source only (e.g. to resume)
 #
-# If the cluster's time limit is below 120 h, submit `weibo` and `weibo_8` as two jobs, one after the other.
+# If the qos time limit stops the job before both sources finish, resubmit with the missing one as argument.
 # Writes <OUTPUT_ROOT>/reports/20261213_covariance_estimator/<source>.json and results/{cov,corr}/<source>-none*.json
 
-source ~/miniconda3/etc/profile.d/conda.sh
+source ~/.bashrc
 conda activate opinion
 
-# Repo checkout (edit if yours is elsewhere), on branch review-checks-20261213.
-REPO_DIR=${REPO_DIR:-/lustre/home/2401111059/opinion-structure-across-societies}
-cd "$REPO_DIR"
+# Submit from the repository root (wm2 checkout, branch review-checks-20261213); the job runs there.
 
 set -euo pipefail
 export MPLBACKEND=Agg
