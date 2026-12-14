@@ -14,13 +14,16 @@
 # Task 0 (covariance) is the separate job pku_weibo_covariance.slurm.
 #
 #   sbatch robustness/slurm/pku_weibo_checks.slurm                       # from the repository root
-#   sbatch robustness/slurm/pku_weibo_checks.slurm /path/to/bert/logs    # if BERT_LOG_DIR in config is not set
+#   sbatch robustness/slurm/pku_weibo_checks.slurm /path/to/bert/logs    # another log folder for Task 7
+# Task 7 reads the BERT training folder /lustre/home/2401111059/bert-training (its logs/ and job.*.out);
+# override with sbatch --export=ALL,BERT_TRAIN_DIR=/path ...
 #
-# Inputs (config/config.py): WEIBO_OPINION_DIR/<topic>/avg_opinion.parquet, WEIBO_TOPIC_KEYWORD_DIR/<topic>/<date>.parquet,
-# BERT_LOG_DIR/topic-<t>/run-<i>-<task>/log.txt. Outputs under <OUTPUT_ROOT>/reports/:
+# Inputs (config/config.py): WEIBO_OPINION_DIR/<topic>/avg_opinion.parquet, WEIBO_TOPIC_KEYWORD_DIR/<topic>/<date>.parquet.
+# Outputs under <OUTPUT_ROOT>/reports/:
 #   20261213_unique_accounts/weibo_unique_accounts.json
 #   20261213_min_posts/network_analysis_weibo_min{1,2,3,5}.csv
-#   <date>_descriptive_stats_weibo_bert/bert_evaluation{,_summary}.csv
+#   20261213_weibo_bert_records/ (log layout, configs.py, metric lines of the training jobs)
+#   <date>_descriptive_stats_weibo_bert/bert_evaluation{,_summary}.csv (if the logs parse)
 #   20261213_platform_reliability/weibo_reliability.csv   (check verify_share_matched = 1.000)
 
 source ~/miniconda3/etc/profile.d/conda.sh
@@ -43,11 +46,23 @@ echo "=== 2. Task 2: minimum posts per account ==="
 python -m robustness.min_posts correlations --platform weibo --prefix "$PREFIX" || echo "[WARN] Task 2 failed"
 
 echo "=== 3. Task 7: BERT relevance metrics from the fine-tuning logs ==="
-if [ -n "$LOG_DIR" ]; then
-    python -m cleaning.descriptive_stats bert --log_dir "$LOG_DIR" --tag weibo_bert --all_topics || echo "[WARN] Task 7 failed"
-else
-    python -m cleaning.descriptive_stats bert --tag weibo_bert --all_topics || echo "[WARN] Task 7 failed"
-fi
+# The Weibo fine-tuning ran in BERT_TRAIN_DIR (train.py logs per run under logs/, Slurm outputs
+# job.<id>.binary-<topic>.out / job.<id>.regression-<topic>.out next to it).
+BERT_TRAIN_DIR=${BERT_TRAIN_DIR:-/lustre/home/2401111059/bert-training}
+LOG_DIR="${LOG_DIR:-$BERT_TRAIN_DIR/logs}"
+REC_DIR=$(python -c "from common.paths import report_dir; print(report_dir('weibo_bert_records', '$PREFIX'))")
+# Raw records, kept whatever the parser below makes of them: the layout of the log folder, the
+# training configs, and every metric line of the training jobs' outputs.
+find "$LOG_DIR" -maxdepth 4 | head -500 > "$REC_DIR/log_dir_layout.txt" || true
+ls -la "$BERT_TRAIN_DIR" > "$REC_DIR/bert_training_dir.txt" || true
+cp "$BERT_TRAIN_DIR"/configs.py "$REC_DIR"/ || true
+for f in "$BERT_TRAIN_DIR"/job.*.binary-*.out "$BERT_TRAIN_DIR"/job.*.regression-*.out "$BERT_TRAIN_DIR"/job.*.test-binary-*.out; do
+    [ -e "$f" ] || continue
+    echo "##### $(basename "$f")"
+    grep -iE "precision|recall|auc|accuracy|f1|rmse|eval_|test" "$f" | tail -60
+done > "$REC_DIR/training_job_metrics.txt" || true
+echo "raw records in $REC_DIR"
+python -m cleaning.descriptive_stats bert --log_dir "$LOG_DIR" --tag weibo_bert --all_topics || echo "[WARN] Task 7 parser failed (raw records are in $REC_DIR)"
 
 echo "=== 4. Task 1: split-half reliability ==="
 python -m robustness.platform_reliability reliability --platform weibo --prefix "$PREFIX"
