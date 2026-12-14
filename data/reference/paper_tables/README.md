@@ -39,7 +39,14 @@ the first data collection, before the LLM labelling pipeline.
   0.86-0.98. No checkpoints or logs survive for gun / abo / clc / sxo
   (earlier pipeline).
 * `bert_performance_weibo.csv`: the Weibo fine-tuning logs are on the PKU
-  cluster; not rechecked.
+  cluster (/lustre/home/2401111059/bert-training/logs/topic-<t>/run-<i>-<task>/log.txt).
+  2026-12-14: `relevance_precision`, `relevance_recall` added (precision and
+  recall of the relevant class at the final evaluation, mean of the five runs,
+  three decimals) from `cleaning.descriptive_stats bert` on those logs
+  (`robustness/slurm/pku_weibo_checks.slurm`, job 17942113); its run-mean
+  accuracies reproduce `relevance_accuracy`. The logs report no ROC AUC
+  of the predicted probability (that needs `cleaning.bert.evaluate` on the
+  checkpoints, GPU); `relevance_auc` is that of the predicted labels.
 
 ## ROC AUC of the Twitter relevance classifiers (added 2026-10-09)
 

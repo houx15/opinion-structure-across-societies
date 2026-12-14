@@ -58,8 +58,18 @@ def us_user_ids() -> set:
         return {int(x) for x in json.load(fh)}
 
 
+def _check_configured(**paths) -> None:
+    for name, value in paths.items():
+        if not value or str(value).startswith("/path/to"):
+            raise SystemExit(f"config/config.py: {name} is not set ({value!r}); point it to the cleaned data on this server")
+
+
 def _score_file(platform: str, topic: str) -> str:
     cfg = _cfg()
+    if platform == "twitter":
+        _check_configured(TWITTER_OPINION_DIR=cfg.TWITTER_OPINION_DIR, LOCATION_DIR=cfg.LOCATION_DIR)
+    else:
+        _check_configured(WEIBO_OPINION_DIR=cfg.WEIBO_OPINION_DIR)
     if platform == "twitter":
         return os.path.join(cfg.TWITTER_OPINION_DIR, f"merged-{topic}.parquet")
     if platform == "weibo":
@@ -129,6 +139,7 @@ def weibo_posts(topic: str) -> Iterator[pd.DataFrame]:
     import pyarrow.parquet as pq
     from cleaning.settings import WEIBO_TOPIC_KEYWORD_DIR
 
+    _check_configured(WEIBO_TOPIC_KEYWORD_DIR=WEIBO_TOPIC_KEYWORD_DIR)
     files = [f for f in sorted(glob.glob(os.path.join(WEIBO_TOPIC_KEYWORD_DIR, str(topic), "*.parquet"))) if _year(f)]
     if not files:
         raise FileNotFoundError(os.path.join(WEIBO_TOPIC_KEYWORD_DIR, str(topic)))
