@@ -3,22 +3,20 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --time=72:00:00
+#SBATCH --time=120:00:00
 
 # Review checks (outputs/writing/SPEC_review_checks_20261213.md), Weibo, PKU server.
 # Task 0: PR / eRank under the corrected (SI S2.3) and the old covariance formula, covariance and
-# correlation matrix, user bootstrap with 2,000 draws, for the eight yearly Weibo matrices
-# (and the 2021 matrix alone) or for their eight-topic subset. Submit once per source:
+# correlation matrix, user bootstrap with 2,000 draws. Runs in turn:
+#   1. the yearly matrices <DATA_ROOT>/dimension/csr/weibo/<year>.csr.npz, built from
+#      <WEIBO_OPINION_DIR>/<topic>/avg_opinion.parquet if not there yet (as `dimension_pipeline transform --social`)
+#   2. weibo    (eight yearly matrices, and the 2021 matrix alone)
+#   3. weibo_8  (the same without topic 0)
 #
-#   sbatch robustness/slurm/pku_weibo_covariance.slurm weibo
-#   sbatch robustness/slurm/pku_weibo_covariance.slurm weibo_8
+#   sbatch robustness/slurm/pku_weibo_covariance.slurm               # both sources in turn
+#   sbatch robustness/slurm/pku_weibo_covariance.slurm weibo_8       # one source only (e.g. to resume)
 #
-# The yearly matrices <DATA_ROOT>/dimension/csr/weibo/<year>.csr.npz are built from
-# <WEIBO_OPINION_DIR>/<topic>/avg_opinion.parquet if they are not there yet (as
-# `dimension_pipeline transform --social`); weibo_8 drops topic 0 from them.
-# If both jobs start at once and the matrices are missing, both build them: submit `weibo` first and
-# `weibo_8` with --dependency=after:<jobid of weibo> (starts once the first one has begun), or just in turn.
-#
+# If the cluster's time limit is below 120 h, submit `weibo` and `weibo_8` as two jobs, one after the other.
 # Writes <OUTPUT_ROOT>/reports/20261213_covariance_estimator/<source>.json and results/{cov,corr}/<source>-none*.json
 
 source ~/miniconda3/etc/profile.d/conda.sh
@@ -31,10 +29,10 @@ cd "$REPO_DIR"
 set -euo pipefail
 export MPLBACKEND=Agg
 PREFIX=20261213
-STEM="${1:-weibo}"
+STEMS="${1:-weibo weibo_8}"
 echo "repo $(pwd) at $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))"
 
-echo "=== yearly Weibo matrices ==="
+echo "=== 1. yearly Weibo matrices ==="
 python -c "
 from common.paths import CSR_DIR
 if not sorted((CSR_DIR / 'weibo').glob('*.csr.npz')):
@@ -43,19 +41,21 @@ if not sorted((CSR_DIR / 'weibo').glob('*.csr.npz')):
 print(CSR_DIR / 'weibo', sorted(p.name for p in (CSR_DIR / 'weibo').glob('*.csr.npz')))
 "
 
-case "$STEM" in
-  weibo)
-    echo "=== Task 0: weibo (eight years; 2021 alone) ==="
-    python -m robustness.covariance_estimator run --stems weibo --per_year 2021 --prefix "$PREFIX"
-    ;;
-  weibo_8)
-    echo "=== Task 0: weibo_8 (eight topics, without topic 0) ==="
-    python -c "from robustness.topics8 import subset_matrices as f; f('weibo_8')"
-    python -m robustness.covariance_estimator run --stems weibo_8 --prefix "$PREFIX"
-    ;;
-  *)
-    echo "unknown source '$STEM' (use weibo or weibo_8)"; exit 1
-    ;;
-esac
+for STEM in $STEMS; do
+  case "$STEM" in
+    weibo)
+      echo "=== Task 0: weibo (eight years; 2021 alone) ==="
+      python -m robustness.covariance_estimator run --stems weibo --per_year 2021 --prefix "$PREFIX"
+      ;;
+    weibo_8)
+      echo "=== Task 0: weibo_8 (eight topics, without topic 0) ==="
+      python -c "from robustness.topics8 import subset_matrices as f; f('weibo_8')"
+      python -m robustness.covariance_estimator run --stems weibo_8 --prefix "$PREFIX"
+      ;;
+    *)
+      echo "unknown source '$STEM' (use weibo or weibo_8)"; exit 1
+      ;;
+  esac
+done
 
 echo "Done."
