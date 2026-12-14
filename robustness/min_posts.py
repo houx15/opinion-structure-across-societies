@@ -1,0 +1,155 @@
+"""Task 2 (SPEC_review_checks_20261213): minimum number of posts per account and topic.
+
+ROBUSTNESS ONLY. Is the low platform correlation noise in account scores
+built from few posts? Without a reliability model: the pooled account score
+on a topic (mean stance of the account's relevant posts in 2016-2023, clipped
+to [-2, 2], as in the main analysis) is kept only for accounts with at least
+``m`` relevant posts on that topic, m in {1 (main analysis), 2, 3, 5}. An
+account enters a topic pair only if it meets the threshold on both topics.
+
+Step 1, ``correlations`` (cluster; robustness.platform_scores for the inputs):
+
+    python -m robustness.min_posts correlations --platform twitter    # Adroit
+    python -m robustness.min_posts correlations --platform weibo      # PKU
+
+writes ``outputs/reports/<date>_min_posts/network_analysis_<platform>_min<m>.csv``
+in the format of data/correlation/network_analysis_<src>.csv (rows
+year == "average"; no shuffle baseline).
+
+Step 2, ``report`` (here): checks that m = 1 reproduces the stored
+correlations of the main analysis, then for each m and platform: the 36
+correlations' overlap counts (min, median, max), mean and median |r|; the
+platform gap and ratio with the topic-pair bootstrap (surveys unchanged);
+pairs with fewer than 1,000 accounts flagged and the means with and without
+them. Stats file ``outputs/stats/<date>_min_posts_2c_results_stats.txt`` and
+the SI S3.10 table ``outputs/reports/<date>_min_posts/min_posts_table.tex``.
+
+    python -m robustness.min_posts report --dir outputs/reports/<date>_min_posts
+"""
+
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+import pandas as pd
+
+THRESHOLDS = (1, 2, 3, 5)
+SMALL_OVERLAP = 1000
+SRC = {"twitter": "twitter", "weibo": "weibo"}
+
+
+def pair_correlations(tables: Dict[str, pd.DataFrame], m: int, names: Optional[Dict[str, str]] = None) -> pd.DataFrame:
+    """Pearson r of pooled scores for every topic pair, accounts with >= m posts on both topics."""
+    from scipy.stats import pearsonr
+
+    kept = {t: d.loc[d["count"] >= m, "score"] for t, d in tables.items()}
+    rows = []
+    for a, b in itertools.combinations(list(tables), 2):
+        j = pd.concat([kept[a], kept[b]], axis=1, join="inner")
+        r, p = pearsonr(j.iloc[:, 0], j.iloc[:, 1]) if len(j) > 2 else (np.nan, np.nan)
+        rows.append({"year": "average", "tid1": a, "tid2": b,
+                     "Topic1": (names or {}).get(a, a), "Topic2": (names or {}).get(b, b),
+                     "Intersection": len(j), "Correlation (Pearson)": r, "P-Value (Pearson)": p, "min_posts": m})
+    return pd.DataFrame(rows)
+
+
+def correlations(platform: str, thresholds: Sequence[int] = THRESHOLDS, prefix: Optional[str] = None) -> List[Path]:
+    from common.paths import report_dir
+    from robustness.platform_scores import score_tables
+
+    tables = score_tables(platform)
+    names = None
+    if platform == "weibo":
+        from common.paths import REFERENCE_DIR
+        ref = pd.read_csv(REFERENCE_DIR / "weibo_topics.csv")
+        names = dict(zip(ref["topic_id"].astype(str), ref["topic"]))
+    out = report_dir("min_posts", prefix)
+    paths = []
+    for m in thresholds:
+        df = pair_correlations(tables, int(m), names)
+        if platform == "twitter":            # main file has no tid columns for Twitter/X
+            df = df.drop(columns=["tid1", "tid2"])
+        path = out / f"network_analysis_{platform}_min{m}.csv"
+        df.to_csv(path, index=False)
+        print(f"[{platform}] m={m}: mean |r| {df['Correlation (Pearson)'].abs().mean():.3f}, "
+              f"median overlap {df['Intersection'].median():,.0f} -> {path}", flush=True)
+        paths.append(path)
+    return paths
+
+
+# -- report (here) --------------------------------------------------------------------
+
+def _aligned(platform: str, path: Path) -> pd.DataFrame:
+    """Variant pairs in the order of the main loader, with the main r alongside."""
+    from robustness.pair_gaps import main_pairs
+
+    main = main_pairs(SRC[platform])
+    var = pd.read_csv(path)
+    if "tid1" not in var:
+        var["tid1"], var["tid2"] = var["Topic1"], var["Topic2"]
+    key = lambda a, b: frozenset((str(a), str(b)))
+    lookup = {key(a, b): (r, n) for a, b, r, n in zip(var["tid1"], var["tid2"], var["Correlation (Pearson)"], var["Intersection"])}
+    rows = []
+    for a, b, r0, n0 in zip(main["tid1"], main["tid2"], main["pearson"], main["intersection"]):
+        r, n = lookup[key(a, b)]
+        rows.append({"tid1": a, "tid2": b, "r_main": r0, "n_main": n0, "r": r, "n": int(n)})
+    return pd.DataFrame(rows)
+
+
+def report(dir: str, thresholds: Sequence[int] = THRESHOLDS, prefix: Optional[str] = None) -> Path:
+    from common.paths import STATS_DIR, date_prefix, display
+    from robustness import pair_gaps as pg
+
+    d = Path(dir)
+    head = ["Paper statistics report  (task: min_posts_2c)",
+         "Generated by robustness/min_posts.py (SPEC_review_checks_20261213, Task 2).", "",
+         f"SOURCE: {display(d)}/network_analysis_<platform>_min<m>.csv (cluster step); main correlations",
+         "  data/correlation/network_analysis_<src>.csv (surveys unchanged).",
+         "CALCULATION: pooled account score per topic (mean stance of the relevant posts 2016-2023, clipped to [-2, 2]);",
+         "  accounts with >= m relevant posts on both topics of a pair; Pearson r per pair (36 pairs); mean / median |r|;",
+         "  gap and ratio: percentile bootstrap over topic pairs, 2,000 draws, numpy seed 0, each source independently",
+         f"  (robustness.pair_gaps). Pairs with fewer than {SMALL_OVERLAP:,} accounts flagged.", ""]
+    L, check, table_rows = [], [], []
+    for m in thresholds:
+        al = {p: _aligned(p, d / f"network_analysis_{p}_min{m}.csv") for p in SRC}
+        if m == 1:
+            for p, a in al.items():
+                ok = np.allclose(a["r"], a["r_main"], atol=1e-9) and (a["n"] == a["n_main"]).all()
+                check.append(f"CHECK m = 1 reproduces the main {p} correlations and overlaps: {'OK' if ok else 'MISMATCH'} "
+                             f"(max |dr| {np.max(np.abs(a['r'] - a['r_main'])):.2e}, overlap differences {(a['n'] != a['n_main']).sum()})")
+        st = pg.gap_stats({("US", "Social media"): al["twitter"]["r"].abs().to_numpy(),
+                           ("CN", "Social media"): al["weibo"]["r"].abs().to_numpy()})
+        L.append(f"RESULT m = {m}")
+        for p, code in (("twitter", "US"), ("weibo", "CN")):
+            a = al[p]
+            small = a["n"] < SMALL_OVERLAP
+            L.append(f"  {p}: overlap min {a['n'].min():,}, median {a['n'].median():,.0f}, max {a['n'].max():,}; "
+                     f"mean |r| {a['r'].abs().mean():.3f}, median |r| {a['r'].abs().median():.3f}; "
+                     f"pairs < {SMALL_OVERLAP:,}: {int(small.sum())}"
+                     + (f" (mean |r| without them {a.loc[~small, 'r'].abs().mean():.3f}; "
+                        + ", ".join(f"{x}-{y} n={n}" for x, y, n in a.loc[small, ['tid1', 'tid2', 'n']].itertuples(index=False)) + ")"
+                        if small.any() else ""))
+        L += ["  " + s for s in pg.lines(st)] + [""]
+        table_rows.append([str(m), f"{st['mean'][('US', 'Social media')]:.3f}", f"{st['mean'][('CN', 'Social media')]:.3f}",
+                           f"{st['gap']['Social media'][0]:.3f} [{st['gap']['Social media'][1]:.3f}, {st['gap']['Social media'][2]:.3f}]",
+                           f"{st['ratio']['Social media'][0]:.2f} [{st['ratio']['Social media'][1]:.2f}, {st['ratio']['Social media'][2]:.2f}]",
+                           f"{al['twitter']['n'].median():,.0f} / {al['weibo']['n'].median():,.0f}"])
+    L = head + check + [""] + L
+    path = STATS_DIR / f"{prefix or date_prefix()}_min_posts_2c_results_stats.txt"
+    path.write_text("\n".join(L) + "\n")
+    tex = pg.tex_table(["Min. posts $m$", "U.S. mean $|r|$", "Chinese mean $|r|$", "Gap [95\\% CI]", "Ratio [95\\% CI]",
+                        "Median overlap (U.S. / China)"], table_rows,
+                       "Platform correlations when account scores require at least $m$ relevant posts on each topic.",
+                       "tab:si-min-posts")
+    (d / "min_posts_table.tex").write_text(tex)
+    print(path)
+    return path
+
+
+if __name__ == "__main__":
+    import fire
+
+    fire.Fire({"correlations": correlations, "report": report})

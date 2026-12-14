@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from scipy import sparse
 
-from analysis.dimension.dimensions import cov_to_corr, regularize, spectral_effective_ranks_from_lam
+from analysis.dimension.dimensions import cov_to_corr, pairwise_cov, regularize, spectral_effective_ranks_from_lam
 from common.paths import CSR_DIR, dimension_results_dir
 
 NPZ_ROOT = CSR_DIR
@@ -51,28 +51,19 @@ def npz_folder_for(stem: str) -> Path:
     return NPZ_ROOT / stem
 
 
-def weighted_pairwise_cov(X: sparse.csr_matrix, B: sparse.csr_matrix, w: np.ndarray) -> np.ndarray:
+def weighted_pairwise_cov(X: sparse.csr_matrix, B: sparse.csr_matrix, w: np.ndarray,
+                          legacy: bool = False) -> np.ndarray:
     """Pairwise-available covariance with integer row weights ``w``.
 
     With ``w = 1`` this is exactly ``dimensions.pairwise_cov_eigendecomp``'s
-    matrix; with multinomial ``w`` it equals that matrix on the resampled rows.
+    matrix; with multinomial ``w`` it equals that matrix on the resampled rows
+    (``dimensions.pairwise_cov``; ``legacy`` = the pre-2026-12-13 formula).
     """
-    Xw = sparse.csr_matrix(X.multiply(w[:, None]))
-    Bw = sparse.csr_matrix(B.multiply(w[:, None]))
-    counts = (B.T @ Bw).toarray().astype(float)
-    cross = (X.T @ Xw).toarray().astype(float)
-    col_sum = np.asarray(Xw.sum(axis=0)).ravel().astype(float)
-    col_cnt = np.asarray(Bw.sum(axis=0)).ravel().astype(float)
-    mu = np.divide(col_sum, col_cnt, out=np.zeros_like(col_sum), where=col_cnt > 0)
-    cov = np.zeros_like(cross)
-    mask = counts > 1
-    denom = np.maximum(counts - 1.0, 1.0)
-    cov[mask] = (cross[mask] - counts[mask] * np.outer(mu, mu)[mask]) / denom[mask]
-    return 0.5 * (cov + cov.T)
+    return pairwise_cov(X, B, w, legacy=legacy)
 
 
-def spectral_metrics(X, B, w, standardize: bool = False) -> Tuple[float, float]:
-    cov = weighted_pairwise_cov(X, B, w)
+def spectral_metrics(X, B, w, standardize: bool = False, legacy: bool = False) -> Tuple[float, float]:
+    cov = weighted_pairwise_cov(X, B, w, legacy=legacy)
     lam = np.linalg.eigvalsh(regularize(cov_to_corr(cov) if standardize else cov))
     pr, erank, _ = spectral_effective_ranks_from_lam(lam)
     return pr, erank

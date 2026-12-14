@@ -335,28 +335,68 @@ def cov_to_corr(cov):
     return corr
 
 
-def pairwise_cov_eigendecomp(X, standardize=False, ridge=RIDGE):
+def pairwise_cov(X, B=None, w=None, legacy=False):
+    """Pairwise-available covariance of a sparse respondent x topic matrix.
+
+    Stored entries of ``X`` are observations (explicit zeros included), absent
+    entries are missing. ``B`` is the 0/1 indicator of ``X`` (built if None),
+    ``w`` optional integer row weights (a bootstrap resample as multinomial
+    counts; None = 1 for every row). With O_ij the rows observed on topics i
+    and j, C_ij = |O_ij| and mu_i the mean of topic i over every row observed
+    on it (SI S2.3):
+
+        cov_ij = sum_{O_ij} (x_i - mu_i)(x_j - mu_j) / (C_ij - 1),  C_ij > 1
+               = (cross_ij - mu_j S_i|ij - mu_i S_j|ij + C_ij mu_i mu_j) / (C_ij - 1)
+
+    with cross = X'X and S_i|ij = (X' B)_ij, the sum of topic i over O_ij.
+    Reversing or shifting a topic multiplies / leaves a row and column of the
+    matrix, so the eigenvalues do not depend on item direction or centring.
+
+    ``legacy=True`` returns the formula used before 2026-12-13,
+    (cross_ij - C_ij mu_i mu_j) / (C_ij - 1), which equals the above only when
+    the pair's rows have the topics' overall means. Kept for the comparison
+    in robustness/covariance_estimator.py only.
     """
-    Return eigenvalues/eigenvectors of pairwise-available covariance.
-    cov_ij = (X^T X)_ij - C_ij * mu_i * mu_j  all divided by (C_ij - 1) when C_ij > 1.
-    With ``standardize`` the matrix is first rescaled to a correlation matrix
-    (each topic's variance set to 1), so topics with larger variance do not
-    weigh more in the spectrum. ``ridge`` is added to the diagonal (see RIDGE).
-    """
-    B = X.copy()
-    B.data = np.ones_like(B.data, dtype=float)
-    counts = (B.T @ B).toarray().astype(float)  # L x L
-    cross = (X.T @ X).toarray().astype(float)  # L x L
-    col_sum = np.asarray(X.sum(axis=0)).ravel().astype(float)
-    col_cnt = np.asarray(B.sum(axis=0)).ravel().astype(float)
+    X = sparse.csr_matrix(X, dtype=float)
+    if B is None:
+        B = X.copy()
+        B.data = np.ones_like(B.data, dtype=float)
+    if w is None:
+        Xw, Bw = X, B
+    else:
+        w = np.asarray(w, dtype=float)
+        Xw = sparse.csr_matrix(X.multiply(w[:, None]))
+        Bw = sparse.csr_matrix(B.multiply(w[:, None]))
+    counts = (B.T @ Bw).toarray().astype(float)  # L x L, C_ij
+    cross = (X.T @ Xw).toarray().astype(float)  # L x L
+    col_sum = np.asarray(Xw.sum(axis=0)).ravel().astype(float)
+    col_cnt = np.asarray(Bw.sum(axis=0)).ravel().astype(float)
     with np.errstate(divide="ignore", invalid="ignore"):
         mu = np.divide(col_sum, col_cnt, out=np.zeros_like(col_sum), where=col_cnt > 0)
     outer_mu = np.outer(mu, mu)
+    if legacy:
+        num = cross - counts * outer_mu
+    else:
+        S = (X.T @ Bw).toarray().astype(float)  # S[i, j] = sum of topic i over O_ij
+        num = cross - mu[None, :] * S - mu[:, None] * S.T + counts * outer_mu
     cov = np.zeros_like(cross)
     mask = counts > 1
     denom = np.maximum(counts - 1.0, 1.0)
-    cov[mask] = (cross[mask] - counts[mask] * outer_mu[mask]) / denom[mask]
-    cov = 0.5 * (cov + cov.T)
+    cov[mask] = num[mask] / denom[mask]
+    return 0.5 * (cov + cov.T)
+
+
+def pairwise_cov_eigendecomp(X, standardize=False, ridge=RIDGE, legacy=False):
+    """
+    Return eigenvalues/eigenvectors of the pairwise-available covariance
+    (``pairwise_cov``: deviations from each topic's mean over all rows observed
+    on it, summed over the rows observed on both topics, divided by C_ij - 1).
+    With ``standardize`` the matrix is first rescaled to a correlation matrix
+    (each topic's variance set to 1), so topics with larger variance do not
+    weigh more in the spectrum. ``ridge`` is added to the diagonal (see RIDGE).
+    ``legacy`` selects the pre-2026-12-13 formula (comparison only).
+    """
+    cov = pairwise_cov(X, legacy=legacy)
     if standardize:
         cov = cov_to_corr(cov)
     cov = regularize(cov, ridge)
